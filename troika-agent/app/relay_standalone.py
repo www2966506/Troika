@@ -244,7 +244,13 @@ def _proc_private(msg):
         return
     admin = _pult_admin()
     alien = bool(admin) and admin != int(chat_id)
-    c = None if alien else _pult_cmd(txt)
+    if alien:
+        # v19.5.2: МАГАЗИН ОТКРЫТ С УЛИЦЫ — любое сообщение покупателя
+        # ведёт в витрину (папки/карточки/оплата). Раньше чужой /start
+        # падал в тишину: мост работал только на deep-links buy_/pay_.
+        _bridge_private(msg)
+        return
+    c = _pult_cmd(txt)
     if c in ("@start", "@pult"):
         if _pult_claim(chat_id):
             _PULT_CHAT["id"] = int(chat_id)
@@ -255,7 +261,7 @@ def _proc_private(msg):
             except Exception:
                 pass
             _pult_send(chat_id,
-                       "🎛 ПУЛЬТ «ГОТОВЫЙ СТАРТ» v19.5.1 готов. Жми кнопку внизу — или пиши слово "
+                       "🎛 ПУЛЬТ «ГОТОВЫЙ СТАРТ» v19.5.2 готов. Жми кнопку внизу — или пиши слово "
                        "(ОТЧЁТ, СТАТУС, САЙТ…). Полный формат: "
                        "#relay REPORT, #relay STATE, #relay HELP.")
         return
@@ -269,8 +275,7 @@ def _proc_private(msg):
         except Exception as e:
             _send("#relay> ошибка команды: " + str(e)[:160])
         return
-    if not alien:
-        _bridge_private(msg)        # /status, /setphone, /run… — старому боту
+    _bridge_private(msg)      # админ: /status, /setphone, /run… — старому боту (мост)
 
 
 # ---------------- отправка в канал ----------------
