@@ -1,0 +1,12 @@
+42 OK post_id=38
+43 OK post_id=39
+44 OK post_id=40
+45 OK post_id=41
+46 OK post_id=42
+47 OK post_id=43
+48 OK post_id=44
+49 OK post_id=45
+50 OK post_id=46
+51 OK post_id=47
+52 OK post_id=48
+ГОТОВО ok=11 err=0

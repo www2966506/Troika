@@ -1,0 +1,12 @@
+troika-agent/products/
+troika-agent/relay_work/
+*.db
+*.db.bak*
+*.bak-
+**/__pycache__/
+*.pyc
+.google_token*
+.bot_hosting_key*
+.github_token*
+relay_work/
+products/

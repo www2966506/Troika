@@ -1,0 +1,10 @@
+VK community API key (club243065024)
+Saved: 07.12.2026 — НОВЫЙ РАБОЧИЙ ключ (проверен: wall.post OK, post_id 27)
+vk1.a.yLzbEJCYJmurXvRQtS9ITBZLG-WcE9H7Ym0h3hrK3Kyv3mPXLx0M6_VOwemZBKfQfjVji04ynjvgixPmdSmbmRsrRN03oYyisAufB0x4mscaDT6ySStjXIQWAkFUo8Rq84ipXOFge7UWZtjvvePZH35bVIiz7yuoTMhz6HbMAhFzXdqgVvIH3I7FHWzHkmtPE0k0nwUM6o7ruaNCCnVfDA
+
+Старый (05.12.2026, считался рабочим, могла быть причина error 5):
+vk1.a.aQZzztSz6rDOnd2cm4Pftxm-geIqwvDeVZgfP_xGA3Z9yLIVDKl31tZDkQtohU3i24---gLxB_n0TskOLlziPpbsmPICMRgJmgxDo22GKSvgGNSJNP_O5CoQpDKosRAqa3yeT5GkGC2gA34I0sAxoPicPMaSelWadBu56ygksJq26W2F5B-NIymXkjD77JbMoLnksznbc2F3rwkOtzDFEQ
+
+Ограничения ключа сообщества (норма, не баг): groups.getSettings, photos.get (album), wall.delete — error 27 «method is unavailable with group auth» (нужен пользовательский токен). Работает: wall.post (from_group=1), wall.get, загрузка фото на стену.
+VK community key (07.12.2026, вечер, от юзера — проверю при старте):
+vk1.a.BeV_sypakXiKyBmVzeLB5txg3t-1psnt8fKC8r_SYUWA-Bra5nn79ELmGJwMk10vxw4vkrAJ2xdOE1tF4F0F_4ica-46exeo2iEzGeW91odVd_jRn0V-taWrW7KBgVtT9XV9blc9y4g68Rj9LsjQr2j5LypthpJQhKdFSS_WBoWIWbzVxSPoM9tud-Lw_9fyV02utXNsC0eIwe_HM8KQ6g

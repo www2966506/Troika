@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ТРОЙКА · Автономный агент</title>
+<style>
+  :root{
+    --bg:#0e1118; --bg2:#151a24; --card:#1a2130; --line:#26304480;
+    --ink:#e8eaf0; --mut:#8b93a7; --gold:#f0b429; --green:#3ecf8e; --red:#ff6b6b;
+    --blue:#5aa2ff; --amber:#ffb84d;
+  }
+  *{box-sizing:border-box; margin:0; padding:0}
+  body{background:var(--bg); color:var(--ink); font:14px/1.55 "Segoe UI",Roboto,Arial,sans-serif}
+  .wrap{max-width:1180px; margin:0 auto; padding:20px 18px 60px}
+  header{display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:18px}
+  .logo{width:46px;height:46px;border-radius:12px;background:linear-gradient(135deg,#f0b429,#e07b1f);
+        display:flex;align-items:center;justify-content:center;font-weight:800;font-size:19px;color:#151515}
+  h1{font-size:20px; letter-spacing:.4px}
+  .sub{color:var(--mut); font-size:12.5px}
+  .spacer{flex:1}
+  .dot{width:9px;height:9px;border-radius:50%;display:inline-block;margin-right:6px}
+  .dot.on{background:var(--green); box-shadow:0 0 8px var(--green)}
+  .dot.off{background:var(--red)}
+  .dot.busy{background:var(--amber); animation:pulse 1s infinite alternate}
+  @keyframes pulse{to{opacity:.4}}
+  button{background:#232c3f; color:var(--ink); border:1px solid var(--line); border-radius:9px;
+         padding:8px 14px; cursor:pointer; font-size:13.5px; transition:.15s}
+  button:hover{background:#2c3752; border-color:#3a4a6b}
+  button.gold{background:linear-gradient(135deg,#f0b429,#e09b1f); color:#1a1405; font-weight:700; border:none}
+  button.gold:hover{filter:brightness(1.08)}
+  button.danger{color:var(--red)}
+  button.ghost{background:transparent}
+  button:disabled{opacity:.45; cursor:default}
+  .banner{border-radius:12px; padding:12px 16px; margin:12px 0; font-size:13.5px; border:1px solid}
+  .banner.warn{background:#2a2313; border-color:#5c4a1a; color:#ffd98a}
+  .banner.err{background:#2a1616; border-color:#5c1f1f; color:#ffb3b3}
+  .stats{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:16px 0}
+  .stat{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px 16px}
+  .stat .v{font-size:24px; font-weight:800}
+  .stat .k{color:var(--mut); font-size:12px; margin-top:2px}
+  .stat.money .v{color:var(--gold)}
+  nav{display:flex; gap:6px; margin:18px 0; flex-wrap:wrap; border-bottom:1px solid var(--line); padding-bottom:10px}
+  nav button{border-radius:8px}
+  nav button.active{background:#2c3752; border-color:#f0b42988; color:var(--gold)}
+  .card{background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:14px}
+  .grid2{display:grid; grid-template-columns:1fr 1fr; gap:14px}
+  @media(max-width:860px){.grid2{grid-template-columns:1fr}}
+  table{width:100%; border-collapse:collapse; font-size:13.5px}
+  th{color:var(--mut); text-align:left; font-weight:600; padding:7px 10px; border-bottom:1px solid var(--line)}
+  td{padding:8px 10px; border-bottom:1px solid #ffffff0d; vertical-align:top}
+  tr:hover td{background:#ffffff06}
+  .chip{display:inline-block; padding:2px 10px; border-radius:20px; font-size:11.5px; font-weight:600; white-space:nowrap}
+  .chip.draft{background:#2c3752; color:#a9c2ff}
+  .chip.refining{background:#3a3220; color:var(--amber)}
+  .chip.approved{background:#1d3a2f; color:var(--green)}
+  .chip.published{background:#1d3a2f; color:var(--green)}
+  .chip.rejected{background:#3a2020; color:var(--red)}
+  .chip.new{background:#2c3752; color:#a9c2ff}
+  .chip.used{background:#1d3a2f; color:var(--green)}
+  .chip.pending{background:#3a3220; color:var(--amber)}
+  .chip.succeeded{background:#1d3a2f; color:var(--green)}
+  .chip.canceled{background:#3a2020; color:var(--red)}
+  .muted{color:var(--mut)} .small{font-size:12px}
+  .journal{font-family:Consolas,Menlo,monospace; font-size:12.3px; line-height:1.7;
+           background:#0b0e14; border:1px solid var(--line); border-radius:12px; padding:14px; max-height:520px; overflow:auto}
+  .j-ts{color:#5b6478} .j-agent{color:var(--gold); font-weight:700}
+  .j-error{color:var(--red)} .j-warn{color:var(--amber)}
+  label{display:block; color:var(--mut); font-size:12.5px; margin:10px 0 4px}
+  input[type=text],input[type=password],input[type=number],select{
+    width:100%; background:#0e1420; color:var(--ink); border:1px solid var(--line);
+    border-radius:9px; padding:9px 12px; font-size:13.5px}
+  input:focus{outline:none; border-color:var(--gold)}
+  .row{display:grid; grid-template-columns:1fr 1fr; gap:0 16px}
+  .hint{color:var(--mut); font-size:12px; margin-top:4px}
+  .btnrow{display:flex; gap:8px; margin-top:14px; flex-wrap:wrap}
+  #toast{position:fixed; bottom:22px; right:22px; background:#232c3f; border:1px solid var(--gold);
+         border-radius:12px; padding:12px 18px; display:none; max-width:380px; box-shadow:0 8px 30px #0009; z-index:9}
+  .score{font-weight:700; color:var(--gold)}
+  .prodcards{display:grid; grid-template-columns:1fr 1fr; gap:14px}
+  @media(max-width:860px){.prodcards{grid-template-columns:1fr}}
+  .prod h3{font-size:15px; margin-bottom:4px}
+  .prod .price{color:var(--gold); font-weight:800; font-size:17px}
+  .prod .desc{color:var(--mut); font-size:12.5px; margin:6px 0}
+  .prod .actions{display:flex; gap:8px; margin-top:10px; flex-wrap:wrap}
+  details summary{cursor:pointer; color:var(--blue); font-size:12.5px}
+  .empty{color:var(--mut); text-align:center; padding:30px; font-size:13.5px}
+  .checkline{display:flex; align-items:center; gap:8px; margin-top:10px; font-size:13.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">Т</div>
+    <div>
+      <h1>ТРОЙКА · автономный агент</h1>
+      <div class="sub">Скаут → Фабрика → Менеджер → Публикатор → Касса</div>
+    </div>
+    <div class="spacer"></div>
+    <div id="pipelineState" class="sub"></div>
+    <button id="btnPause" onclick="togglePause()">⏸ Пауза</button>
+    <button class="gold" onclick="runStage('scout')">▶ Цикл сейчас</button>
+  </header>
+
+  <div id="banners"></div>
+
+  <div class="stats" id="stats"></div>
+
+  <nav id="tabs">
+    <button data-t="overview" class="active">Обзор</button>
+    <button data-t="products">Продукты</button>
+    <button data-t="opps">Возможности</button>
+    <button data-t="sales">Продажи</button>
+    <button data-t="journal">Журнал</button>
+    <button data-t="settings">Настройки</button>
+  </nav>
+
+  <div id="content" class="empty">Загружаю состояние…</div>
+</div>
+<div id="toast"></div>
+
+<script>
+let S = null, TAB = "overview", PAUSED = false;
+const PIN = () => localStorage.getItem("troika_pin") || "";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt = d => (d || "").replace("T", " ").slice(0, 16);
+const money = v => Number(v || 0).toLocaleString("ru-RU", {maximumFractionDigits: 0}) + " ₽";
+
+function toast(msg, ms = 3200){
+  const t = $("toast"); t.textContent = msg; t.style.display = "block";
+  clearTimeout(t._h); t._h = setTimeout(() => t.style.display = "none", ms);
+}
+async function api(path, opts = {}){
+  const sep = path.includes("?") ? "&" : "?";
+  const r = await fetch(path + sep + "pin=" + encodeURIComponent(PIN()), opts);
+  if (r.status === 401){ localStorage.removeItem("troika_pin"); askPin(); throw new Error("PIN"); }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || r.status);
+  return data;
+}
+function askPin(){
+  const p = prompt("Введите PIN панели (если установлен, иначе оставьте пустым):") || "";
+  localStorage.setItem("troika_pin", p);
+}
+
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
+  TAB = b.dataset.t;
+  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("active", x === b));
+  render();
+});
+
+async function refresh(){
+  try { S = await api("/api/state"); render(); }
+  catch(e){ if (e.message !== "PIN") $("content").innerHTML = `<div class="empty">Сервер отвечает ошибкой: ${esc(e.message)}</div>`; }
+}
+function render(){ renderHeader(); renderBanners(); renderStats(); renderContent(); }
+
+function renderHeader(){
+  const sch = S.scheduler || {};
+  const busy = sch.running_stage;
+  const el = $("pipelineState");
+  if (busy) el.innerHTML = `<span class="dot busy"></span>Работает: ${stageName(busy)}`;
+  else if (S.stats && !busy) el.innerHTML = PAUSED
+    ? `<span class="dot off"></span>Конвейер на паузе`
+    : `<span class="dot on"></span>Конвейер активен`;
+  $("btnPause").textContent = PAUSED ? "▶ Продолжить" : "⏸ Пауза";
+  const np = Object.entries(sch.next_planned || {}).map(([k,v]) => `${stageName(k)} в ${v}`).join(" · ");
+  el.title = np ? "Ближайшие этапы: " + np : "";
+}
+function stageName(s){ return {scout:"Скаут",factory:"Фабрика",manager:"Менеджер",publisher:"Публикатор",accountant:"Касса"}[s] || s; }
+
+function renderBanners(){
+  let h = "";
+  if (S.mock_mode) h += `<div class="banner warn">🧪 <b>Включена песочница</b> — конвейер работает на демо-данных, реальные API не трогаются.
+    Введите ключ GLM в Настройках и снимите галочку «песочница», чтобы запустить настоящий поиск и генерацию.</div>`;
+  else if (!S.llm_ready) h += `<div class="banner err">⛔ Не задан ключ GLM. Получите его на open.bigmodel.cn или platform.z.ai (2 минуты) и вставьте в Настройках — без него Скаут и Фабрика не работают.</div>`;
+  if (!S.tg_ready || !S.pay_provider) h += `<div class="banner warn">🛒 Продажи пока не подключены: ${!S.tg_ready ? "нужен токен бота и канал, " : ""}${!S.pay_provider ? "нужна платёжка — Prodamus (0 ₽ для самозанятых) или ЮKassa; ключи вводятся на вкладке «Настройки»" : ""}. ${S.tg_ready ? "Канал подключён ✓ — продукты выйдут в витрину сразу после подключения платёжки." : ""}</div>`;
+  $("banners").innerHTML = h;
+}
+
+function renderStats(){
+  const st = S.stats;
+  $("stats").innerHTML = [
+    ["opportunities","Возможностей"],["products","Продуктов создано"],["published","Опубликовано"],
+    ["sales","Продаж"],["revenue","Выручка"],["pending_payments","Ожидают оплаты"]
+  ].map(([k,label]) => `<div class="stat ${k==='revenue'?'money':''}"><div class="v">${k==='revenue'?money(st[k]):st[k]}</div><div class="k">${label}</div></div>`).join("");
+}
+
+function renderContent(){
+  const c = $("content");
+  if (TAB === "overview"){
+    const jl = S.journal.slice(0, 25).map(journalLine).join("");
+    const prods = S.products.slice(0, 4).map(prodCard).join("");
+    c.innerHTML = `
+      <div class="grid2">
+        <div class="card"><h3 style="margin-bottom:10px">Последние продукты</h3>
+          ${prods || '<div class="empty">Пока пусто — запустите цикл кнопкой «Цикл сейчас»</div>'}</div>
+        <div class="card"><h3 style="margin-bottom:10px">Хроника агента</h3>
+          <div class="journal">${jl || '<span class="muted">Журнал пуст</span>'}</div></div>
+      </div>
+      <div class="card"><h3 style="margin-bottom:8px">Как это работает</h3>
+        <div class="muted small">
+          <b>Скаут</b> каждые ${esc(S.settings.scout_interval_h)} ч ищет трендовые ниши и оценивает спрос/конкуренцию →
+          <b>Фабрика</b> (лимит ${esc(S.settings.daily_product_limit)} продукта в день) пишет гайд и собирает PDF →
+          <b>Менеджер</b> оценивает качество (порог ${esc(S.settings.score_threshold)}/100): принять или доработать →
+          <b>Публикатор</b> постит в канал и создаёт платёжную ссылку → <b>Касса</b> следит за платежами,
+          а бот автоматически выдаёт файл оплатившим. Каждый шаг — в «Журнале».</div></div>`;
+  }
+  else if (TAB === "products"){
+    c.innerHTML = `<div class="prodcards">${S.products.map(prodCard).join("") ||
+      '<div class="empty" style="grid-column:1/-1">Конвейер ещё ничего не произвёл</div>'}</div>`;
+  }
+  else if (TAB === "opps"){
+    c.innerHTML = `<div class="card"><table><tr><th>Когда</th><th>Ниша / идея</th><th>Спрос</th><th>Конкур.</th><th>Балл</th><th>Цена</th><th>Статус</th><th></th></tr>
+      ${S.opportunities.map(o => `<tr>
+        <td class="muted small">${fmt(o.created_at)}</td>
+        <td><b>${esc(o.title)}</b><div class="muted small">${esc(o.niche)} · ${esc(o.description || "").slice(0,140)}</div></td>
+        <td>${o.demand_score}/10</td><td>${o.competition_score}/10</td><td class="score">${o.total_score}</td>
+        <td>${money(o.price_rub)}</td><td><span class="chip ${o.status}">${o.status}</span></td>
+        <td>${o.status === "new" ? `<button class="ghost danger small" onclick="rejectOpp(${o.id})">отклонить</button>` : ""}</td>
+      </tr>`).join("") || '<tr><td colspan="8" class="empty">Возможностей ещё нет</td></tr>'}</table></div>`;
+  }
+  else if (TAB === "sales"){
+    c.innerHTML = `<div class="card"><table><tr><th>Когда</th><th>Продукт</th><th>Сумма</th><th>Оплата</th><th>Доставка</th></tr>
+      ${S.sales.map(s => { const p = S.products.find(x => x.id === s.product_id) || {};
+        return `<tr><td class="muted small">${fmt(s.created_at)}</td><td>${esc(p.title || s.product_id)}</td>
+        <td class="score">${money(s.amount)}</td><td><span class="chip ${s.status}">${s.status}</span></td>
+        <td>${s.delivered_at ? "📦 выдан " + fmt(s.delivered_at) : (s.status === "succeeded" ? "жду /start от покупателя" : "—")}</td></tr>`; }).join("")
+        || '<tr><td colspan="5" class="empty">Продаж пока нет. Денежки придут 💪</td></tr>'}</table></div>`;
+  }
+  else if (TAB === "journal"){
+    c.innerHTML = `<div class="journal">${S.journal.map(journalLine).join("") ||
+      '<span class="muted">Журнал пуст</span>'}</div>`;
+  }
+  else if (TAB === "settings"){ renderSettings(c); }
+}
+
+function prodCard(p){
+  return `<div class="card prod">
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap">
+      <span class="chip ${p.status}">${p.status}</span>
+      ${p.quality_score ? `<span class="score">качество ${p.quality_score}/100</span>` : ""}
+      <div class="spacer" style="flex:1"></div><span class="price">${money(p.price_rub)}</span>
+    </div>
+    <h3 style="margin-top:6px">${esc(p.title)}</h3>
+    <div class="muted small">${esc(p.subtitle || "")}</div>
+    <div class="desc">${esc(p.description || "")}</div>
+    ${p.manager_notes ? `<details><summary>замечания менеджера</summary><div class="muted small" style="margin-top:4px">${esc(p.manager_notes)}</div></details>` : ""}
+    ${p.published_at ? `<div class="small muted">Опубликовано ${fmt(p.published_at)}${p.payment_link ? ` · <a style="color:var(--blue)" href="${esc(p.payment_link)}" target="_blank">ссылка оплаты</a>` : ""}</div>` : ""}
+    <div class="actions">
+      ${p.has_file ? `<a href="/api/product/${p.id}/pdf?pin=${encodeURIComponent(PIN())}" target="_blank"><button>📄 Скачать PDF</button></a>` : ""}
+      ${["draft","approved"].includes(p.status) ? `<button onclick="publishProd(${p.id})">🚀 Опубликовать</button>` : ""}
+      <button class="ghost danger" onclick="delProd(${p.id})">Удалить</button>
+    </div></div>`;
+}
+
+function journalLine(j){
+  return `<div><span class="j-ts">${j.ts}</span> <span class="j-agent">[${esc(j.agent)}]</span> <span class="j-${j.level}">${esc(j.message)}</span></div>`;
+}
+
+function renderSettings(c){
+  const s = S.settings;
+  c.innerHTML = `
+  <div class="grid2">
+    <div class="card">
+      <h3>🧠 Движок (GLM / Z.ai)</h3>
+      <label>API-ключ</label><input type="password" id="s_llm_api_key" placeholder="${s.llm_api_key ? "сохранён: " + esc(s.llm_api_key) : "вставьте ключ"}">
+      <div class="hint">Получите на <b>platform.z.ai</b> → API Keys (есть бесплатные лимиты). Или open.bigmodel.cn.</div>
+      <label>Адрес API</label><input type="text" id="s_llm_base_url" value="${esc(s.llm_base_url)}">
+      <label>Модель</label><input type="text" id="s_llm_model" value="${esc(s.llm_model)}">
+      <div class="btnrow"><button class="gold" onclick="saveSettings()">💾 Сохранить всё</button>
+      <button onclick="testConn('llm')">Проверить ключ</button></div>
+      <div class="checkline"><input type="checkbox" id="s_mock_mode" ${S.mock_mode ? "checked" : ""}>
+        <span>Режим песочницы (работа без ключей на демо-данных)</span></div>
+    </div>
+    <div class="card">
+      <h3>📨 Telegram (канал + бот доставки)</h3>
+      <label>Токен бота от @BotFather</label><input type="password" id="s_tg_bot_token" placeholder="${s.tg_bot_token ? "сохранён: " + esc(s.tg_bot_token) : "123456:ABC-DEF…"}">
+      <label>Канал продаж</label><input type="text" id="s_tg_channel" value="${esc(s.tg_channel)}" placeholder="@moi_gaidy">
+      <div class="hint">1) @BotFather → /newbot → токен сюда. 2) Добавьте бота <b>администратором</b> канала. 3) Канал лучше сделать публичным — по нему покупатели вернутся за файлом.</div>
+      <label>Prodamus — домен платёжной формы</label><input type="text" id="s_prodamus_domain" value="${esc(s.prodamus_domain || "")}" placeholder="moishop.payform.ru">
+      <label>Prodamus — секретный ключ</label><input type="password" id="s_prodamus_secret" placeholder="${s.prodamus_secret ? "сохранён: " + esc(s.prodamus_secret) : "из личного кабинета Prodamus"}">
+      <label>Публичный адрес сервера (для webhook, необязательно)</label><input type="text" id="s_public_base_url" value="${esc(s.public_base_url || "")}" placeholder="http://185.XX.XX.XX:8080">
+      <div class="hint">Prodamus для самозанятых: подключение 0 ₽, комиссия 3,8%, чеки через «Мой налог» автоматически. Домен и секрет — в личном кабинете Prodamus → Настройки платёжной страницы. Если поле «публичный адрес» заполнено, агент передаст webhook прямо в ссылке оплаты; иначе вставьте http://ВАШ-IP:8080/api/pay/prodamus в кабинете Prodamus (URL для уведомлений).</div>
+      <label>ЮKassa — shopId (альтернатива Prodamus)</label><input type="text" id="s_yookassa_shop_id" value="${esc(s.yookassa_shop_id)}">
+      <label>ЮKassa — секретный ключ</label><input type="password" id="s_yookassa_secret_key" placeholder="${s.yookassa_secret_key ? "сохранён: " + esc(s.yookassa_secret_key) : "live_…"}">
+      <div class="hint">Платёжка определяется автоматически: заполнены ключи Prodamus — работает Prodamus; заполнены ключи ЮKassa — работает ЮKassa.</div>
+      <div class="btnrow"><button class="gold" onclick="saveSettings()">💾 Сохранить всё</button>
+        <button onclick="testConn('tg')">Проверить бота</button>
+        <button onclick="testConn('prodamus')">Проверить Prodamus</button>
+        <button onclick="testConn('yk')">Проверить ЮKassa</button></div>
+    </div>
+    <div class="card">
+      <h3>⚙️ Автономия</h3>
+      <div class="row">
+        <div><label>Продуктов в день (лимит)</label><input type="number" id="s_daily_product_limit" value="${esc(s.daily_product_limit)}" min="1" max="10"></div>
+        <div><label>Порог качества менеджера</label><input type="number" id="s_score_threshold" value="${esc(s.score_threshold)}" min="40" max="95"></div>
+        <div><label>Скаут: период, ч</label><input type="number" id="s_scout_interval_h" value="${esc(s.scout_interval_h)}" min="1"></div>
+        <div><label>Фабрика: период, ч</label><input type="number" id="s_factory_interval_h" value="${esc(s.factory_interval_h)}" min="1"></div>
+        <div><label>Менеджер: период, ч</label><input type="number" id="s_manager_interval_h" value="${esc(s.manager_interval_h)}" min="1"></div>
+        <div><label>Касса: период, мин</label><input type="number" id="s_accountant_interval_min" value="${esc(s.accountant_interval_min)}" min="5"></div>
+        <div><label>Ежедневный отчёт в (МСК компьютера)</label><input type="text" id="s_daily_report_time" value="${esc(s.daily_report_time)}"></div>
+        <div><label>PIN доступа к панели (пусто — без PIN)</label><input type="password" id="s_dashboard_password" placeholder="${s.password_set ? "установлен — введите новый или оставьте пустым" : "не установлен"}"></div>
+      </div>
+      <div class="checkline"><input type="checkbox" id="s_owner_notify" ${s.owner_notify === "1" ? "checked" : ""}>
+        <span>Присылать мне в канал уведомления о продажах и дневные отчёты</span></div>
+      <div class="btnrow"><button class="gold" onclick="saveSettings()">💾 Сохранить всё</button></div>
+    </div>
+    <div class="card">
+      <h3>💰 Как деньги попадают на карту</h3>
+      <div class="muted small" style="line-height:1.8">
+      1️⃣ Оформите самозанятость: приложение «Мой налог» → регистрация по паспорту (10-15 минут, налог 4% с физлиц / 6% с юрлиц).<br>
+      2️⃣ Подключите платёжку — два пути:<br>
+      &nbsp;&nbsp;• <b>Prodamus (рекомендуется для самозанятых)</b>: заявка на prodamus.ru → тариф «Старт» 0 ₽ → в личном кабинете возьмите <b>домен платёжной формы</b> и <b>секретный ключ</b> → вставьте в настройках слева. Комиссия 3,8%, чеки в «Мой налог» уходят сами, выплаты на счёт со 2-го рабочего дня.<br>
+      &nbsp;&nbsp;• <b>ЮKassa</b>: приложение ЮKassa для самозанятых → <b>shopId</b> и <b>секретный ключ</b> → вставьте в настройках слева.<br>
+      3️⃣ Агент создаёт платёжную ссылку и пост в канале → покупатель платит картой/СБП → webhook подтверждает оплату → бот сам выдаёт файл.<br>
+      4️⃣ Чеки формируются автоматически — ручной бухгалтерии нет.<br><br>
+      ⚠️ Честно: комиссии и тарифы платёжек меняются — проверяйте на prodamus.ru/rates и yookassa.ru. Доход не гарантирован: агент обеспечивает витрину и производство, спрос зависит от ниши и продвижения.</div>
+    </div>
+  </div>`;
+}
+
+function collectSettings(){
+  const v = id => { const el = $(id); if (!el) return undefined;
+    if (el.type === "checkbox") return el.checked ? "1" : "0";
+    return el.value; };
+  const out = {};
+  ["llm_api_key","llm_base_url","llm_model","tg_bot_token","tg_channel",
+   "prodamus_domain","prodamus_secret","public_base_url",
+   "yookassa_shop_id","yookassa_secret_key","daily_product_limit","score_threshold",
+   "scout_interval_h","factory_interval_h","manager_interval_h","accountant_interval_min",
+   "daily_report_time","dashboard_password"].forEach(k => { const x = v("s_" + k); if (x !== undefined && x !== "") out[k] = x; });
+  const mock = v("s_mock_mode"); if (mock !== undefined) out["mock_mode"] = mock;
+  const on = v("s_owner_notify"); if (on !== undefined) out["owner_notify"] = on;
+  return out;
+}
+async function saveSettings(){
+  try { const r = await api("/api/settings", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(collectSettings())});
+    toast("Настройки сохранены ✓"); refresh();
+  } catch(e){ toast("Ошибка: " + e.message); }
+}
+async function testConn(what){
+  try { const r = await api(`/api/test/${what}`, {method:"POST"});
+    toast((r.ok ? "✅ " : "❌ ") + r.msg, 5000);
+  } catch(e){ toast("Ошибка: " + e.message); }
+}
+async function runStage(stage){
+  try { await api(`/api/run/${stage}`, {method:"POST"}); toast("Запустил: " + stageName(stage)); setTimeout(refresh, 1200); }
+  catch(e){ toast("Ошибка: " + e.message); }
+}
+async function togglePause(){
+  try { const r = await api(`/api/pause/${PAUSED ? "off" : "on"}`, {method:"POST"});
+    PAUSED = r.paused; renderHeader(); toast(PAUSED ? "Конвейер на паузе" : "Конвейер запущен");
+  } catch(e){ toast("Ошибка: " + e.message); }
+}
+async function publishProd(id){
+  try { const r = await api(`/api/product/${id}/publish`, {method:"POST"}); toast(r.msg); setTimeout(refresh, 1500); }
+  catch(e){ toast("Ошибка: " + e.message); }
+}
+async function delProd(id){
+  if (!confirm("Удалить продукт и его PDF?")) return;
+  try { await api(`/api/product/${id}/delete`, {method:"POST"}); toast("Удалено"); refresh(); }
+  catch(e){ toast("Ошибка: " + e.message); }
+}
+async function rejectOpp(id){
+  try { await api(`/api/opportunity/${id}/reject`); refresh(); } catch(e){ toast("Ошибка: " + e.message); }
+}
+
+refresh();
+setInterval(refresh, 8000);
+</script>
+</body>
+</html>

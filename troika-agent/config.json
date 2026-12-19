@@ -1,0 +1,30 @@
+{
+  "host": "127.0.0.1",
+  "port": 8080,
+  "db_file": "troika.db",
+  "products_dir": "products",
+  "defaults": {
+    "mock_mode": "0",
+    "llm_base_url": "https://open.bigmodel.cn/api/paas/v4/",
+    "llm_model": "glm-4.5-flash",
+    "llm_api_key": "ВСТАВЬ-СВОЙ-КЛЮЧ-GLM",
+    "daily_product_limit": "2",
+    "score_threshold": "70",
+    "auto_publish": "1",
+    "scout_interval_h": "8",
+    "factory_interval_h": "4",
+    "manager_interval_h": "1",
+    "accountant_interval_min": "10",
+    "daily_report_time": "20:05",
+    "tg_bot_token": "ВСТАВЬ-ТОКЕН-ТЕЛЕГРАМ-БОТА",
+    "tg_channel": "@poleznye_gaidy",
+    "admin_chat_id": "7109499454",
+    "ideas_per_scout": "4",
+    "yookassa_shop_id": "",
+    "yookassa_secret_key": "",
+    "prodamus_domain": "",
+    "prodamus_secret": "",
+    "public_base_url": "",
+    "owner_notify": "1"
+  }
+}
