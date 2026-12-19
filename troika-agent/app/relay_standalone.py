@@ -300,6 +300,10 @@ def _shop_bot_loop(tok):
                     d0.set_setting("shop_username", uname)
             except Exception:  # noqa: BLE001
                 pass
+            try:
+                _refresh_bot_shop()  # v19.5.3c: buy-ссылки сразу на адрес магазина
+            except Exception:  # noqa: BLE001
+                pass
             _send(f"#relay> 🏪 МАГАЗИН-БОТ в строю: @{uname} — витрина "
                   "«ГОТОВЫЙ СТАРТ» на этом адресе, папки и оплата работают.")
             try:
