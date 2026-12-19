@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""ТРОЙКА · v19.5.2 «ВСЁ-В-ОДНОМ» — единственный правильный запуск.
+"""ТРОЙКА · v19.5.3 «ВСЁ-В-ОДНОМ» — единственный правильный запуск.
 
 ОДИН процесс: панель (uvicorn, отдельный поток) + конвейер (scheduler) +
-РЕЛЕЙ v19.5.2 (мгновенный пульт; витрина↔БД всегда совпадают; заливка контента).
+РЕЛЕЙ v19.5.3 (мгновенный пульт; витрина↔БД всегда совпадают; заливка контента).
 Падение панели больше не глушит релей: главный поток живёт всегда.
 """
 import os
@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "app
 def main():
     import db
     db.init_db()
-    db.log("Система", "Запуск v19.5.2: SYNC витрины, самолечение покупок, заливка контента.")
+    db.log("Система", "Запуск v19.5.3: SYNC витрины, самолечение покупок, заливка контента.")
 
     import server  # noqa: F401 — веб-панель
 
@@ -38,6 +38,11 @@ def main():
     except Exception as e:  # noqa: BLE001
         print("relay off:", e)
 
+    try:                      # v19.5.3: бот-магазин на старом адресе
+        relay_standalone._start_shop_bot()
+    except Exception as e:
+        print("shop bot off:", e)
+
     import uvicorn
     host = os.environ.get("TROIKA_HOST") or (
         "0.0.0.0" if os.environ.get("SERVER_PORT") else db.CONFIG.get("host", "127.0.0.1"))
@@ -45,7 +50,7 @@ def main():
                or db.CONFIG.get("port", 8080))
     print()
     print("=" * 62)
-    print("  Т Р О Й К А  ·  v19.5.2 «ВСЁ-В-ОДНОМ»")
+    print("  Т Р О Й К А  ·  v19.5.3 «ВСЁ-В-ОДНОМ»")
     print("=" * 62)
     print(f"  Панель : http://{host}:{port} (в отдельном потоке)")
     print("  Пульт  : личка бота @www5xxx_mk_75_bot → /start → кнопки")

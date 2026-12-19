@@ -58,7 +58,8 @@ def bot_username() -> str:
     global _BOT_USERNAME
     if not _BOT_USERNAME:
         try:
-            _BOT_USERNAME = _tg("getMe").get("username", "")
+            _BOT_USERNAME = ((db.get_setting("shop_username") or "").strip()  # v19.5.3
+                         or _tg("getMe").get("username", ""))
         except Exception:  # noqa: BLE001
             return ""
     return _BOT_USERNAME
@@ -157,6 +158,11 @@ def send_message(text: str) -> int:
 
 def send_document_to(chat_id: int, file_path: str, caption: str = ""):
     token = db.get_setting("tg_bot_token")
+    try:    # v19.5.3: покупатель бота-магазина получает файл от магазина
+        if str(db.get_setting(f"delivery_via_{chat_id}", "")) == "shop":
+            token = db.get_setting("tg_token_shop") or token
+    except Exception:  # noqa: BLE001
+        pass
     with open(db.resolve_path(file_path), "rb") as fh:
         r = requests.post(
             f"https://api.telegram.org/bot{token}/sendDocument",

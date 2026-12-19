@@ -133,6 +133,7 @@ _PULT_BTN2CMD = {
     "VK": "vkstatus", "VKSTATUS": "vkstatus",
     "СКАУТ": "scout", "SCOUT": "scout",
     "СИНК": "shopsync", "SHOPSYNC": "shopsync", "СИНК МАГАЗИН": "shopsync",
+    "МАГАЗИН БОТ": "shopbot", "SHOPBOT": "shopbot",  # v19.5.3
     "КОНСУЛЬТАНТЫ": "shopai", "SHOPAI": "shopai", "SHOPSTOP": "shopstop",
     "ВИТРИНА": "vitrina", "VITRINA": "vitrina",
     "АВТОПИЛОТ": "auto", "AUTO": "auto",
@@ -261,7 +262,7 @@ def _proc_private(msg):
             except Exception:
                 pass
             _pult_send(chat_id,
-                       "🎛 ПУЛЬТ «ГОТОВЫЙ СТАРТ» v19.5.2 готов. Жми кнопку внизу — или пиши слово "
+                       "🎛 ПУЛЬТ «ГОТОВЫЙ СТАРТ» v19.5.3 готов. Жми кнопку внизу — или пиши слово "
                        "(ОТЧЁТ, СТАТУС, САЙТ…). Полный формат: "
                        "#relay REPORT, #relay STATE, #relay HELP.")
         return
@@ -277,6 +278,147 @@ def _proc_private(msg):
         return
     _bridge_private(msg)      # админ: /status, /setphone, /run… — старому боту (мост)
 
+
+# ---------------- v19.5.3: бот-магазин на старом адресе ----------------
+_SHOPBOT = {"thr": None, "tok": ""}
+
+
+def _shop_bot_loop(tok):
+    """Поллер ОТДЕЛЬНОГО бота-магазина (адрес @www5xxx_mk_bot): /start,
+    папки витрины, «Я оплатил», выдача файлов — всё от имени магазина."""
+    import tgbot as _tgb  # noqa: PLC0415
+    _tgb._SHOPCTX.token = tok
+    off = 0
+    try:
+        me = _tgb.requests.get(f"https://api.telegram.org/bot{tok}/getMe",
+                               timeout=15).json()
+        uname = ((me.get("result") or {}).get("username") or "").strip()
+        if uname:
+            try:
+                d0 = _db()
+                if d0:
+                    d0.set_setting("shop_username", uname)
+            except Exception:  # noqa: BLE001
+                pass
+            _send(f"#relay> 🏪 МАГАЗИН-БОТ в строю: @{uname} — витрина "
+                  "«ГОТОВЫЙ СТАРТ» на этом адресе, папки и оплата работают.")
+            try:
+                d0 = _db()
+                if d0:
+                    d0.log("Магазин", f"Бот-магазин @{uname} подключён (витрина с папками).")
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception:  # noqa: BLE001
+        pass
+    while True:
+        try:
+            d0 = _db()
+            if not d0 or d0.get_setting("tg_token_shop") != tok:
+                _tgb._SHOPCTX.token = None
+                break
+            r = _tgb.requests.get(
+                f"https://api.telegram.org/bot{tok}/getUpdates",
+                params={"timeout": 25, "offset": off}, timeout=35).json()
+            for upd in (r.get("result") or []):
+                off = max(off, upd.get("update_id", off) + 1)
+                cq = upd.get("callback_query")
+                msg = upd.get("message") or upd.get("edited_message") or {}
+                chat = msg.get("chat") or {}
+                if cq:
+                    m2 = cq.get("message") or {}
+                    cid = ((m2.get("chat") or {}).get("id")) or 0
+                else:
+                    cid = chat.get("id") or 0
+                _tgb._SHOPCTX.chat = cid or None  # v19.5.3b: чат абонента
+                if cid:
+                    try:
+                        d0 = _db()
+                        if d0:
+                            d0.set_setting(f"delivery_via_{cid}", "shop")
+                    except Exception:  # noqa: BLE001
+                        pass
+                if cq:
+                    _tgb._handle_callback(int(cid), (cq.get("message") or {}).get("message_id"),
+                                          cq.get("data", ""), cq.get("from") or {})
+                elif chat.get("type") == "private" and (msg.get("text") or "").strip():
+                    _tgb._handle_private(int(chat["id"]), msg["text"].strip(),
+                                         force_shop=True)
+        except BaseException as e:  # noqa: BLE001 — цикл неубиваемый
+            try:
+                with open(os.path.join(WORK, "loop_log.txt"), "a",
+                          encoding="utf-8") as f:
+                    f.write(time.strftime("%d.%m %H:%M:%S") + " shop_bot: "
+                            + repr(e)[:200] + "\n")
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(5)
+
+
+def _start_shop_bot():
+    """v19.5.3: включить бот-магазин, если задан токен (db tg_token_shop
+    или файл relay_work/tg_token_shop). Идемпотентно; при смене токена
+    старый поток завершается сам."""
+    tok = ""
+    try:
+        d0 = _db()
+        tok = (d0.get_setting("tg_token_shop") or "").strip() if d0 else ""
+    except Exception:  # noqa: BLE001
+        tok = ""
+    if not tok:
+        try:
+            tok = open(os.path.join(WORK, "tg_token_shop"),
+                       encoding="utf-8").read().strip()
+        except Exception:  # noqa: BLE001
+            return False
+    if not tok:
+        return False
+    alive = _SHOPBOT["thr"] is not None and _SHOPBOT["thr"].is_alive()
+    if alive and _SHOPBOT["tok"] == tok:
+        return False
+    th = threading.Thread(target=_shop_bot_loop, args=(tok,),
+                          daemon=True, name="shop-bot")
+    _SHOPBOT["thr"] = th
+    _SHOPBOT["tok"] = tok
+    th.start()
+    return True
+
+
+def _cmd_shopbot(rest):
+    """SHOPBOT <токен> | SHOPBOT GO | SHOPBOT OFF | SHOPBOT — управление."""
+    arg = (rest or "").strip()
+    d0 = None
+    try:
+        d0 = _db()
+    except Exception:  # noqa: BLE001
+        pass
+    if not arg:
+        tok = (d0.get_setting("tg_token_shop") if d0 else "") or ""
+        alive = _SHOPBOT["thr"] is not None and _SHOPBOT["thr"].is_alive()
+        if tok:
+            _send("#relay> 🏪 бот-магазин: токен задан, поток "
+                  + ("работает ✅" if alive else "не запущен — скажи SHOPBOT GO") + ".")
+        else:
+            _send("#relay> 🏪 бот-магазин не подключён. Создай/переименуй бота "
+                  "@www5xxx_mk_bot в @BotFather и пришли токен: SHOPBOT <токен>.")
+        return
+    if arg.upper() in ("OFF", "ВЫКЛ", "СТОП"):
+        if d0:
+            d0.set_setting("tg_token_shop", "")
+        _send("#relay> 🏪 бот-магазин выключен: токен очищен, поток завершится сам.")
+        return
+    if arg.upper() == "GO":
+        ok = _start_shop_bot()
+        _send("#relay> 🏪 бот-магазин: " + ("запущен ✅" if ok
+               else "поток уже работает или токена нет."))
+        return
+    if not re.match(r"^\d{6,10}:[A-Za-z0-9_-]{30,}$", arg):
+        _send("#relay> 🏪 это не похоже на токен (формат 1234567890:AA…). "
+              "Токен бери в @BotFather → /mybots → API Token.")
+        return
+    if d0:
+        d0.set_setting("tg_token_shop", arg)
+    _start_shop_bot()
+    _send("#relay> 🏪 токен бота-магазина принят, поток запущен — отчёт придёт следом.")
 
 # ---------------- отправка в канал ----------------
 def _tg_post(method, payload):
@@ -816,6 +958,8 @@ def _handle(text):
         threading.Thread(target=_bg, args=(_shop_sync,), daemon=True).start()
         _send("#relay> 🛍 Синхронизация магазина запущена — отчёт придёт "
               "сюда. Кнопка пульта: 🛍 СИНК.")
+    elif cmd == "shopbot":
+        _cmd_shopbot(rest)  # v19.5.3
     elif cmd == "master":
         # v19.4.8: MASTER ON|OFF — строгий режим площадок (по умолчанию ON)
         p = rest.split()
@@ -6463,7 +6607,13 @@ def _refresh_bot_shop():
         me = requests.get(f"https://api.telegram.org/bot{TOKEN}/getMe",
                           timeout=15).json()
         if me.get("ok") and me["result"].get("username"):
-            BOT_SHOP = "https://t.me/" + me["result"]["username"]
+            shopu = ""
+            try:    # v19.5.3: если подключён бот-магазин — адрес его
+                d0 = _db()
+                shopu = (d0.get_setting("shop_username") or "").strip() if d0 else ""
+            except Exception:  # noqa: BLE001
+                shopu = ""
+            BOT_SHOP = "https://t.me/" + (shopu or me["result"]["username"])
     except Exception:
         pass
 

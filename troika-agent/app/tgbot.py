@@ -3,7 +3,7 @@
 /статус, запуск этапов, пауза, продукты, отчёты, вставка ключей.
 Первый, кто напишет боту /start в личку, становится администратором (если ID ещё не задан).
 
-v19.5.1: покупателям в личке магазина — ПУЛЬТ с папками-категориями
+v19.5.3: поддержка отдельного бота-магазина (SHOPBOT); v19.5.1: покупателям в личке магазина — ПУЛЬТ с папками-категориями
 (как пульт админа, только витринный): «В интернете / В городе / Производство /
 Мега-пакет», карточки планов, кнопка «ОФОРМИТЬ» сразу открывает оплату.
 Ребрендинг магазина на «ГОТОВЫЙ СТАРТ»."""
@@ -14,6 +14,30 @@ import requests
 
 import db
 import publisher
+
+
+# ---------------- v19.5.3: режим бота-магазина ----------------
+# Поток-поллер бота-магазина ставит _SHOPCTX.token — ответы покупателям
+# уходят от бота-магазина; уведомления админу идут от бота-пульта.
+_SHOPCTX = threading.local()
+
+
+def _tok(chat_id=None):
+    """Токен бота-отправителя. В режиме магазина: ответ АБОНЕНТУ магазина
+    (текущий чат потока) — токен магазина; уведомление админу из чужого
+    чата — токен бота-пульта; вне режима магазина — пульт/покупок."""
+    ctx = getattr(_SHOPCTX, "token", None)
+    if ctx:
+        try:
+            is_admin = chat_id and int(chat_id) == int(
+                db.get_setting("admin_chat_id") or 0)
+            cur_chat = getattr(_SHOPCTX, "chat", None)
+            if is_admin and int(chat_id) != int(cur_chat or 0):
+                return db.get_setting("tg_bot_token")
+        except Exception:  # noqa: BLE001
+            pass
+        return ctx
+    return db.get_setting("tg_bot_token")
 
 AGENT = "Пульт"
 
@@ -153,7 +177,7 @@ def _shop_send(chat_id: int, text: str, kb: dict = None):
                "disable_web_page_preview": True,
                "reply_markup": kb or shop_kb}
     try:
-        token = db.get_setting("tg_bot_token")
+        token = _tok(chat_id)  # v19.5.3: бот-магазин
         requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
                       json=payload, timeout=30)
     except Exception as e:  # noqa: BLE001
@@ -198,7 +222,7 @@ def _shop_folder_page(key: str, page: int, chat_id: int = None, msg_id: int = No
             + "\nНажми на план — откроется карточка с описанием и оплатой 👇")
     if msg_id:
         try:
-            token = db.get_setting("tg_bot_token")
+            token = _tok(chat_id)  # v19.5.3: бот-магазин
             requests.post(f"https://api.telegram.org/bot{token}/editMessageText",
                           json={"chat_id": chat_id, "message_id": msg_id,
                                 "text": text[:4000], "parse_mode": "HTML",
@@ -351,14 +375,14 @@ def _is_admin(chat_id) -> bool:
     return bool(admin) and str(chat_id) == str(admin)
 
 
-def _handle_private(chat_id: int, text: str):
+def _handle_private(chat_id: int, text: str, force_shop: bool = False):
     if not db.get_setting("admin_chat_id"):
         db.set_setting("admin_chat_id", chat_id)
         db.log(AGENT, f"Администратор пульта назначен: Telegram ID {chat_id}.")
         _send(chat_id, "👑 Вы назначены администратором агента. Это ваш пульт управления.\n\n" + MENU_TEXT)
         return
 
-    if not _is_admin(chat_id):
+    if force_shop or not _is_admin(chat_id):  # v19.5.3: бот-магазин — все покупатели
         # покупатель пришёл сам по себе
         if text.startswith("/start pay_"):
             _buyer_start(chat_id, text)
@@ -650,7 +674,7 @@ def _remove_kb(chat_id: int, msg_id):
     if not msg_id:
         return
     try:
-        token = db.get_setting("tg_bot_token")
+        token = _tok(chat_id)  # v19.5.3: бот-магазин
         requests.post(f"https://api.telegram.org/bot{token}/editMessageReplyMarkup",
                       json={"chat_id": chat_id, "message_id": msg_id}, timeout=15)
     except Exception:  # noqa: BLE001
@@ -784,7 +808,7 @@ def _handle_callback(chat_id: int, msg_id, data: str, user: dict = None):
 # ---------------- отправка ----------------
 def _send(chat_id: int, text: str, kb: dict = None):
     try:
-        token = db.get_setting("tg_bot_token")
+        token = _tok(chat_id)  # v19.5.3: бот-магазин
         payload = {"chat_id": chat_id, "text": text[:4000], "parse_mode": "HTML",
                    "disable_web_page_preview": True}
         if kb:
@@ -800,7 +824,7 @@ def _ok(chat_id: int, text: str):
 
 def _answer_callback(query_id: str):
     try:
-        token = db.get_setting("tg_bot_token")
+        token = (getattr(_SHOPCTX, "token", None) or db.get_setting("tg_bot_token"))  # v19.5.3
         requests.post(f"https://api.telegram.org/bot{token}/answerCallbackQuery",
                       json={"callback_query_id": query_id}, timeout=15)
     except Exception:  # noqa: BLE001
