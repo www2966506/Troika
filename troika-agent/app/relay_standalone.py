@@ -1997,7 +1997,6 @@ def _logintest():
                    "или ключ uAPI")
     _send("\n".join(rep)[:3500])
 
-
 def _hidden_fields(h):
     f = {}
     for m in re.finditer(r'<input[^>]*type="hidden"[^>]*>', h):
@@ -5062,10 +5061,11 @@ os.makedirs(SC_DIR, exist_ok=True)
 
 DEFAULT_CFG = {
     "auto": False,
-    "per_site_day": 3,      # v19.4.12 публикаций на площадку в день (было 2)
-    "total_day": 30,        # v19.4.12 публикаций всего в день (было 12)
-    "pause_min": 20,        # пауза между публикациями, сек
-    "pause_max": 40,
+    "per_site_day": 4,      # v19.6.2 публикаций на площадку в день (было 3)
+    "total_day": 36,        # v19.6.2 публикаций всего в день (было 30)
+    "pause_min": 14,        # v19.6.2 пауза между публикациями, сек (было 20) — живой темп
+    "pause_max": 28,
+    "quiet_night": True,    # v19.6.2: ночью (01-07 МСК) ADV отдыхает — ночная публикация палится
     "auto_scout_h": 4,      # период разведки в автопилоте (круглосуточный скан интернета)
     "auto_adv_h": 2,        # период размещений в автопилоте
     "auto_vk_h": 12,        # v19.1: период VK-работника (стена club243065024)
@@ -5080,6 +5080,40 @@ DEFAULT_CFG = {
     "contact_email": "x99999@ya.ru",  # почта в тексте объявлений
     "master_list_only": True,  # v19.4.8: TRUE — размещения строго по мастер-списку
 }
+
+# v19.6.3: справочники для площадок, чьи формы требуют числовые ID из своих
+# справочников (doska.info /item/add: cat_id/city_id — скрытые поля, JS их
+# выбирает из дерева категорий и гео-базы; текстовые значения доска бракует).
+# cat_id 675 = «Бизнес»; city_ids — из встроенного гео-справочника doska.info.
+_SITE_PRESETS = {
+    "doska.info": {
+        # v19.6.3b: 798 = «Бизнес → Бизнес образование» (ЛИСТ; верхний 675 «Бизнес»
+        # имеет подкатегории и доской отвергается: «Категория указана некорректно»)
+        "cat_id": 798,
+        "city_id": 2960,  # Красноярск — дефолт, если город не в списке
+        "city_ids": {
+            "москва": 1002, "санкт-петербург": 1004, "волгоград": 1875,
+            "владивосток": 3644, "хабаровск": 4717, "екатеринбург": 4058,
+            "казань": 4403, "калининград": 2408, "краснодар": 2734,
+            "красноярск": 2960, "нижний новгород": 3227, "новосибирск": 3341,
+            "омск": 3395, "пермь": 3559, "ростов-на-дону": 3754,
+            "самара": 3897, "уфа": 1623, "челябинск": 4814,
+            "майкоп": 1420, "барнаул": 1445, "благовещенск": 1532,
+            "архангельск": 1549, "астрахань": 1594, "белгород": 1714,
+            "брянск": 1756, "улан-удэ": 1801, "владимир": 1829,
+        },
+    },
+}
+
+
+def _phone_digits(ph):
+    """v19.6.3: номер БЕЗ кода страны — 10 цифр (9535885105).
+    Поля вида doski.ru phone ждут именно их: код страны живёт в отдельном
+    поле phcd (+7), дублирование даёт ошибку «укажите телефонный код страны»."""
+    d = re.sub(r"\D", "", ph or "")
+    if len(d) == 11 and d[0] in "78":
+        d = d[1:]
+    return d
 
 
 def _sc_load(name, default):
@@ -5106,7 +5140,7 @@ def _scfg():
     # новые 3/30. Значения админа выше новых минимумов не трогаются.
     try:
         psd, td = int(cfg.get("per_site_day", 0)), int(cfg.get("total_day", 0))
-        if 0 < psd < 3 and 0 < td <= 20:
+        if 0 < psd < 4 and 0 < td <= 30:  # v19.6.2: старые лимиты (2/12, 3/30) -> 4/36
             cfg["per_site_day"] = DEFAULT_CFG["per_site_day"]
             cfg["total_day"] = DEFAULT_CFG["total_day"]
             _sc_save("config", cfg)
@@ -5500,6 +5534,9 @@ def _enc_post_data(data, enc):
     for k, v in data.items():
         if isinstance(v, str):
             try:
+                # v19.6.3: в cp1251 нет символа ₽ — в объявлениях он превращался в
+                # «?» («бизнес-план за 800 ?»). Пишем словами.
+                v = v.replace("₽", " руб.")
                 out[k] = v.encode(enc, "replace")
             except Exception:
                 out[k] = v
@@ -5672,6 +5709,13 @@ def _forms(html):
                 f["value"] = vl.group(1)
             if re.search(r"(?<![-_a-z])checked(?![a-z])", at, re.I):
                 f["checked"] = True
+            # v19.6.2: подпись поля (placeholder/title) — по ней ищем город/телефон
+            ph_ = re.search(r'placeholder=["\']([^"\']+)', at, re.I) or re.search(r'placeholder=([^\s>]+)', at, re.I)
+            tt_ = re.search(r'title=["\']([^"\']+)', at, re.I)
+            if ph_:
+                f["ph"] = ph_.group(1)
+            if tt_:
+                f["ttl"] = tt_.group(1)
             fields.append(f)
         out.append({
             "action": _abs_url(base_of(html) or "", am.group(1)) if am else "",
@@ -5843,12 +5887,30 @@ CTAS = [
     "Забрать план можно в пару кликов — ссылка в объявлении.",
     "Читать первые страницы и купить — по ссылке ниже.",
     "Полное описание и покупка — в боте магазина.",
+    "Файл приходит сразу после оплаты — ссылка на бот ниже.",
+    "Все детали и быстрый заказ — по ссылке в объявлении.",
+    "Забрать в один клик — ссылка ниже.",
 ]
 
 TITLE_TPL = [
     "{title}",
     "{title} (PDF, {price} ₽)",
     "План: {title}",
+    "Готовый бизнес-план: {title}",
+    "{title} — инструкция PDF",
+    "Скачать {title} (PDF)",
+    "{title}: пошаговый план с расчётами",
+    "{title} + бонусы, {price} ₽",
+]
+
+# v19.6.2: вступления для повторных попыток — доски бракуют повтор как дубликат
+INTROS = [
+    "Актуально в этом месяце:",
+    "Снова в наличии:",
+    "Новинка в подборке материалов:",
+    "Напомню о полезном:",
+    "Проверено на практике:",
+    "Свежая редакция материала:",
 ]
 
 LINK_LINE_OK = "Заказ и мгновенная выдача: {link}"
@@ -5856,11 +5918,15 @@ LINK_LINE_NO = ("Выдача сразу после оплаты через Tele
                 "ник продавца указан в профиле.")
 
 
-def _factory_text(domain, p, links_ok):
-    """Уникальный текст объявления для пары «сайт×товар» из реальных полей tasks.json."""
-    seed = int(hashlib.md5(f"{domain}:{p['num']}".encode("utf-8")).hexdigest(), 16)
+def _factory_text(domain, p, links_ok, variant=0):
+    """Уникальный текст объявления для пары «сайт×товар» из реальных полей tasks.json.
+    v19.6.2: variant — номер повторной попытки: меняются заголовок, CTA и вступление,
+    иначе доска видит тот же отклонённый текст и снова бракует как дубликат."""
+    seed = int(hashlib.md5(f"{domain}:{p['num']}:{variant}".encode("utf-8")).hexdigest(), 16)
     title = TITLE_TPL[seed % len(TITLE_TPL)].format(title=p["title"], price=p.get("price", ""))
     hook = (p.get("brief") or "").strip().split("\n")[0][:220]
+    if variant:
+        hook = f"{INTROS[(seed >> 5) % len(INTROS)]} {hook}".strip()
     body_src = (p.get("board_message") or p.get("load_desc") or p.get("brief") or "").strip()
     body = body_src[:750]
     cta = CTAS[(seed >> 3) % len(CTAS)]
@@ -5902,11 +5968,25 @@ def _factory_preview():
 USERNAME = "KonstantinT"
 
 
-def _site_email(domain, cfg):
+def _site_email(domain, cfg, variant=0):
+    """Контактный e-mail для полей доски.
+    v19.6.3c: ротация — доски (doska.info: «Этот e-mail нельзя использовать»)
+    режут повторный адрес, а один и тот же ящик на все объявления — бот-шаблон.
+    Чётные варианты: dot-алиас базового ящика (gmail игнорирует точки — инбокс тот же,
+    строка другая), с перестановкой точки по номеру попытки. Нечётные: запасной
+    ящик cfg["contact_email"] — реально другой адрес."""
     local, _, edom = cfg["email_base"].partition("@")
-    # doski-класс досок бракует «+» в e-mail → dot-alias того же ящика
-    # (gmail игнорирует точки в локальной части, метка не теряется)
-    return f"{local}.{domain.replace('.', '')}@{edom}"
+    if variant % 2 == 1 and cfg.get("contact_email"):
+        return str(cfg["contact_email"])
+    # doski-класс досок бракует «+» в e-mail → dot-алиас того же ящика
+    base = local.replace(".", "") + "." + domain.replace(".", "")
+    if variant <= 0:
+        return base + "@" + edom
+    s = base
+    shift = (variant * 3) % max(1, len(s) - 3)
+    if shift < 2:
+        shift = 2
+    return s[:shift] + "." + s[shift:] + "@" + edom
 
 
 def _site_pass():
@@ -6113,15 +6193,20 @@ def _try_register(s, domain, site, cfg):
 TITLE_F = re.compile(r"(title|subject|heading|ad_title|obj_title|заголовок|\bsbj\b|\btema\b)", re.I)
 BODY_F = re.compile(r"(message|\btext\b|\btxt\b|\bmsg\b|content|descr|description|body|ad_text|описан|текст)", re.I)
 PRICE_F = re.compile(r"^(price|cost|cena|цена)$", re.I)
-CITY_F = re.compile(r"^(city|gorod|town|city_name|город)$", re.I)
+# v19.6.2: расширено — доски называют поле города по-разному; «Укажите город»
+# больше не бракует товар. Дополнительный поиск по подписи поля (placeholder).
+CITY_F = re.compile(r"^(city|city1|city_name|gorod|gorod_name|town|town_name|geocity|geo_city|"
+                    r"locality|location|region|город|регион|насел[её]нный[_-]?пункт)$", re.I)
+CITY_HINT = re.compile(r"(city|gorod|town|город|городу|регион|насел[её]нн|местополож|location|locality)", re.I)
 EMAIL_F = re.compile(r"(email|mail)", re.I)
 NAME_F = re.compile(r"(aname|author|contact|user_name|fio|имя|kontakt|\bname\b)", re.I)
 LINK_F = re.compile(r"^(asite|url|site|link|web|site_url|source|сайт|ссылка)$", re.I)
 CODE_F = re.compile(r"(sec_code|^code$|captcha)", re.I)
 
 
-def _map_generic(form, p, pack, domain, cfg):
-    """Заполняет произвольную форму добавления объявления. Возвращает (data, files, err)."""
+def _map_generic(form, p, pack, domain, cfg, variant=0):
+    """Заполняет произвольную форму добавления объявления. Возвращает (data, files, err).
+    v19.6.3c: variant — номер попытки (ротация текста и контактного e-mail)."""
     data, files = {}, {}
     title_done, body_done, brief_done = False, False, False
     textareas = [f for f in form["fields"] if f["tag"] == "textarea"]
@@ -6138,6 +6223,18 @@ def _map_generic(form, p, pack, domain, cfg):
             continue
         if ty == "hidden":
             data[n] = f.get("value", "")
+            # v19.6.3: скрытые cat_id/city_id (doska.info /item/add) приходят из формы
+            # нулями, а доска требует числовые ID из своих справочников — иначе
+            # «Категория указана некорректно» / «Укажите город». Подставляем.
+            if str(data[n]) in ("", "0"):
+                pre = _SITE_PRESETS.get(domain, {})
+                if ln in ("cat_id", "id_cat", "category_id", "cat") and pre.get("cat_id"):
+                    data[n] = str(pre["cat_id"])
+                elif ln in ("city_id", "id_city", "gorod_id", "city"):
+                    cid = (pre.get("city_ids") or {}).get(
+                            (cfg.get("city") or "").lower().strip()) or pre.get("city_id")
+                    if cid:
+                        data[n] = str(cid)
             continue
         if ty in ("button", "submit", "reset", "image"):
             continue
@@ -6175,7 +6272,7 @@ def _map_generic(form, p, pack, domain, cfg):
             data[n] = cfg["city"]
             continue
         if EMAIL_F.search(ln):
-            data[n] = _site_email(domain, cfg)
+            data[n] = _site_email(domain, cfg, variant)
             continue
         if NAME_F.search(ln):
             data[n] = cfg["ad_name"]
@@ -6183,8 +6280,27 @@ def _map_generic(form, p, pack, domain, cfg):
         if LINK_F.match(ln):
             data[n] = p["buy_link"]
             continue
+        if re.match(r"^(phcd|phone_code|ccode|country_code|code_phone)$", ln):
+            # v19.6.3: отдельное поле «код страны» (doski.ru phcd) — шлём +7 явно
+            data[n] = "+7"
+            continue
         if re.compile(r"^(phone|tel|telefon|телефон)$", re.I).match(ln):
-            data[n] = cfg.get("ad_phone") or ""  # телефон админа, если задан (#relay PHONE)
+            # v19.6.3: если в форме есть отдельное поле кода страны (phcd у doski.ru),
+            # поле телефона ждёт 10 цифр маски (___)___-__-__ БЕЗ «+7». Полный
+            # «+79535885105» доска бракует: «Пожалуйста, укажите телефонный код страны».
+            has_cc = any(re.match(r"^(phcd|phone_code|ccode|country_code|code_phone)$",
+                                  f2["name"], re.I) for f2 in form["fields"])
+            data[n] = _phone_digits(cfg.get("ad_phone") or "") if has_cc \
+                else (cfg.get("ad_phone") or "")  # телефон админа (#relay PHONE)
+            continue
+        # v19.6.2: город/телефон по подписи поля — «Укажите город», «Телефон»
+        # часто живут не в name, а в placeholder/label рядом с полем
+        lnx = f"{n} {f.get('ph', '')} {f.get('ttl', '')}".lower()
+        if CITY_HINT.search(lnx) and f["tag"] != "textarea":
+            data[n] = cfg["city"]
+            continue
+        if re.search(r"(tel|telefon|телефон|phone)", lnx) and f["tag"] != "textarea":
+            data[n] = cfg.get("ad_phone") or ""
             continue
         # прочее обязательное текстовое поле — не трогаем (пустое)
     if not title_done or not body_done:
@@ -6217,8 +6333,9 @@ def _site_captcha(s, domain, page_html, page_url, form, data):
     return True, ""
 
 
-def _post_to_site(s, domain, site, p, cfg):
-    """Публикация одного товара на внешней площадке. Возвращает результат-словарь."""
+def _post_to_site(s, domain, site, p, cfg, variant=0):
+    """Публикация одного товара на внешней площадке. Возвращает результат-словарь.
+    v19.6.2: variant — номер попытки, прокидывается в фабрику текста."""
     r = None
     for attempt in range(3):  # доски троттлят датацентровые IP: до 3 попыток с паузами
         r = _get(site["add_url"], s, timeout=30)
@@ -6239,8 +6356,8 @@ def _post_to_site(s, domain, site, p, cfg):
     if not form or _score_form(form) < 3:
         site["status"], site["notes"] = "no_form", "форма исчезла — нужна повторная разведка"
         return {"ok": False, "err": "форма добавления не распознана", "http": r.status_code}
-    pack = _factory_text(domain, p, site.get("links_ok"))
-    data, files, err = _map_generic(form, p, pack, domain, cfg)
+    pack = _factory_text(domain, p, site.get("links_ok"), variant)
+    data, files, err = _map_generic(form, p, pack, domain, cfg, variant)
     if err:
         return {"ok": False, "err": err, "http": r.status_code}
     if "do.php?tp=" in r.text or re.search(r"Snd\(['\\\"]?post\.php\?do=[79]", r.text):
@@ -6262,10 +6379,14 @@ def _post_to_site(s, domain, site, p, cfg):
             continue
         ln = nm.lower()
         if re.search(r"(mail|email)", ln):
-            data[nm] = _site_email(domain, cfg)
+            data[nm] = _site_email(domain, cfg, variant)
         elif re.match(r"^(tel|telefon|phone)", ln):
             if cfg.get("ad_phone"):
-                data[nm] = cfg["ad_phone"]
+                # v19.6.3: doski-стиль — код страны в отдельном поле phcd
+                if re.search(r'name=["\']?phcd', r.text, re.I):
+                    data[nm] = _phone_digits(cfg["ad_phone"])
+                else:
+                    data[nm] = cfg["ad_phone"]
         elif re.match(r"^(pas|pass)$", ln):
             acc = _sc_load("accounts", {}).get(domain, {})
             data[nm] = acc.get("pass") or _site_pass()
@@ -6342,6 +6463,11 @@ def _bump_att(domain):
     _sc_save("counters", c)
 
 
+def _msk_hour():
+    """Час в Москве (UTC+3 круглый год, перехода нет)."""
+    return (time.gmtime().tm_hour + 3) % 24
+
+
 def _adv_cycle(args=None):
     if not _enabled():
         return
@@ -6349,6 +6475,11 @@ def _adv_cycle(args=None):
     with _lock:
         _abort.clear()
         cfg = _scfg()
+        # v19.6.2: тихие ночные часы — ночью публикация выглядит ботовской и
+        # чаще улетает в бан, цикл пропускается (отключается quiet_night: False)
+        if cfg.get("quiet_night", True) and 1 <= _msk_hour() < 7:
+            _sc_log("ADV: тихие часы 01-07 МСК — цикл пропущен (v19.6.2)")
+            return
         prods = _products()
         if not prods:
             _send("#relay> нет tasks.json — пришлите его командами T64")
@@ -6384,7 +6515,7 @@ def _adv_cycle(args=None):
                 sites[d]["notes"] = ("ожидает проверки мастера (MASTER ON) — "
                                      + str(sites[d].get("notes") or ""))[:140]
             targets = [d for d in targets if d not in drop]
-        targets = targets[:12]  # v19.4.12: больше площадок за цикл
+        targets = targets[:15]  # v19.6.2: больше площадок за цикл (было 12)
         if not targets:
             _send("#relay> нет готовых площадок. Сначала: #relay SCOUT, потом SITES")
             return
@@ -6447,8 +6578,9 @@ def _adv_cycle(args=None):
                         continue
                     if not pl.get("ok"):
                         retried += 1      # автоматический повтор
+                variant = int((pl or {}).get("tries") or 0)  # v19.6.2: ротация текста
                 try:
-                    res = _post_to_site(s, domain, site, p, cfg)
+                    res = _post_to_site(s, domain, site, p, cfg, variant)
                 except Exception as e:
                     res = {"ok": False, "err": str(e)[:140]}
                 _bump_att(domain)
@@ -6456,7 +6588,7 @@ def _adv_cycle(args=None):
                     "date": time.strftime("%d.%m.%Y"), "ok": res["ok"],
                     "url": res.get("url"), "http": res.get("http"),
                     "err": res.get("err"), "text": res.get("text", {}).get("body", "")[:300],
-                    "pas": res.get("pas"),
+                    "pas": res.get("pas"), "variant": variant,
                     "tries": 0 if res["ok"] else (int((pl or {}).get("tries") or 0) + 1)}
                 _sc_save("placements", placements)
                 if res["ok"]:
@@ -6477,7 +6609,12 @@ def _adv_cycle(args=None):
                         site["cool_until"] = time.strftime(
                             "%d.%m.%Y %H:%M", time.localtime(time.time() + 2 * 3600))
                         _sc_log(f"{domain}: сбой — пауза 2 ч (v19)")
-                time.sleep(random.uniform(cfg["pause_min"], cfg["pause_max"]))
+                # v19.6.2: адаптивный темп — после успеха отдых короче (успех
+                # не привлекает модераторов), после сбоя — длиннее (остыть)
+                if res["ok"]:
+                    time.sleep(random.uniform(cfg["pause_min"], cfg["pause_max"]))
+                else:
+                    time.sleep(random.uniform(45, 75))
             _sc_save("sites", sites)
             msg = f"#relay> ✅ [{domain}] опубликовано {good}"
             if skipped:
@@ -6487,10 +6624,12 @@ def _adv_cycle(args=None):
             if bad:
                 msg += ", проблемы: " + "; ".join(bad[:4])
             _send(msg)
-            # v19: пауза между площадками — доски не любят частые заходы
+            # v19: пауза между площадками — доски не любят частые заходы;
+            # v19.6.2: после сайта со сбоями отдых длиннее
             if domain != targets[-1] and not _abort.is_set():
-                time.sleep(random.uniform(cfg.get("board_pause_min", 30),
-                                          cfg.get("board_pause_max", 60)))
+                extra = 30 if bad else 0
+                time.sleep(random.uniform(cfg.get("board_pause_min", 30) + extra,
+                                          cfg.get("board_pause_max", 60) + extra))
         _sc_log(f"ADV: публикаций успешно {total_ok}")
         extra = (f" На паузе ({len(cooling)}): " + ", ".join(cooling[:4])) if cooling else ""
         _send(f"#relay> 🏁 цикл завершён. Успешных публикаций: {total_ok}.{extra} "
@@ -6539,7 +6678,9 @@ def _adv_one(domain, num):
                 _send(f"#relay> [{domain}] регистрация не удалась: {site['notes']}")
                 return
         try:
-            res = _post_to_site(s, domain, site, prods[num], cfg)
+            res = _post_to_site(s, domain, site, prods[num], cfg,
+                                int((_sc_load("placements", {}).get(domain, {}).get(str(num)) or {})
+                                    .get("tries") or 0))  # v19.6.2: ротация текста как в ADV
         except Exception as e:
             res = {"ok": False, "err": str(e)[:140]}
         _bump_att(domain)
