@@ -189,26 +189,36 @@ def fix_old_posts() -> int:
     skipped = len(all_pub) - len(items)
     ok = fail = 0
     for p in items:
-        try:
-            _tg("editMessageText", chat_id=db.get_setting("tg_channel"),
-                message_id=p["tg_message_id"], text=build_post_text(p),
-                parse_mode="HTML", disable_web_page_preview=True,
-                reply_markup=post_kb(p))
-            ok += 1
-        except Exception as e:  # noqa: BLE001 — посты чинятся по одному
-            if "not modified" in str(e).lower():
-                try:    # v19.5.4: текст уже верный — добавляем только кнопки
-                    _tg("editMessageReplyMarkup",
-                        chat_id=db.get_setting("tg_channel"),
-                        message_id=p["tg_message_id"], reply_markup=post_kb(p))
-                except Exception:
-                    pass
-                ok += 1  # пост уже актуален
-            else:
+        # v19.6.3: одна попытка + повтор после «Too Many Requests: retry after N» —
+        # массовое обновление больше не сыплется 45 ошибками из-за флуд-лимита
+        for attempt in (1, 2):
+            try:
+                _tg("editMessageText", chat_id=db.get_setting("tg_channel"),
+                    message_id=p["tg_message_id"], text=build_post_text(p),
+                    parse_mode="HTML", disable_web_page_preview=True,
+                    reply_markup=post_kb(p))
+                ok += 1
+                break
+            except Exception as e:  # noqa: BLE001 — посты чинятся по одному
+                em = str(e)
+                mra = re.search(r"retry after (\d+)", em, re.I)
+                if mra and attempt == 1:
+                    time.sleep(min(int(mra.group(1)) + 2, 60))
+                    continue  # повтор той же правки после паузы
+                if "not modified" in em.lower():
+                    try:    # v19.5.4: текст уже верный — добавляем только кнопки
+                        _tg("editMessageReplyMarkup",
+                            chat_id=db.get_setting("tg_channel"),
+                            message_id=p["tg_message_id"], reply_markup=post_kb(p))
+                    except Exception:
+                        pass
+                    ok += 1  # пост уже актуален
+                    break
                 fail += 1
-                db.log(AGENT, f"Пост товара №{p['id']} не удалось обновить: {str(e)[:160]}. "
+                db.log(AGENT, f"Пост товара №{p['id']} не удалось обновить: {em[:160]}. "
                               "Его можно поправить руками: «Изменить» в канале.", "warn")
-        time.sleep(1.2)  # бережём лимиты Telegram
+                break
+        time.sleep(1.6)  # v19.6.3: бережём лимиты Telegram (было 1.2 с)
     db.set_setting("posts_kb_fix_done_196", "1")
     db.log(AGENT, f"ОБНОВЛЕНИЕ ПОСТОВ ЗАВЕРШЕНО (v19.6.0): исправлено {ok}, пропущено {skipped}, "
                   f"ошибок {fail}. Кнопки теперь: «🛒 Купить» — оплата прямо в канале, "
@@ -397,7 +407,6 @@ def _prodamus_php2dict(payload: dict) -> dict:
             else:
                 dct[k] = v
         return dct
-
     def build(idx, value):
         if not idx:
             return value
