@@ -80,7 +80,7 @@ try:
 except Exception:
     shop_ai = None
 
-TOKEN = "ТОКЕН-ТЕЛЕГРАМ-БОТА-СКРЫТ"
+TOKEN = "9195823571:AAE5Ayc3x-sxwC4b90deLCuK0Ukkg21GXAM"
 CHANNEL = "@poleznye_gaidy"
 _OUTBOX = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                        "..", "relay_work", "outbox.json")
@@ -121,7 +121,8 @@ _PULT_ROWS = [
     ["🖥 САЙТ", "📌 ПЛОЩАДКИ", "🌐 РЕСУРСЫ"],
     ["🛍 ТОВАРЫ", "📣 VK", "🛰 СКАУТ"],
     ["💬 КОНСУЛЬТАНТЫ", "🏪 ВИТРИНА", "🚀 АВТОПИЛОТ"],
-    ["🛍 СИНК", "❓ КОМАНДЫ", "⏹ СТОП"],
+    ["📣 КАНАЛ", "🏪 МАГАЗИН БОТ", "🛍 СИНК"],
+    ["❓ КОМАНДЫ", "⏹ СТОП"],
 ]
 _PULT_BTN2CMD = {
     "ОТЧЁТ": "report", "ОТЧЕТ": "report", "REPORT": "report",
@@ -137,6 +138,7 @@ _PULT_BTN2CMD = {
     "КОНСУЛЬТАНТЫ": "shopai", "SHOPAI": "shopai", "SHOPSTOP": "shopstop",
     "ВИТРИНА": "vitrina", "VITRINA": "vitrina",
     "АВТОПИЛОТ": "auto", "AUTO": "auto",
+    "КАНАЛ": "catalog", "CATALOG": "catalog",  # v19.5.4
     "ОКУПАЕТ": "report", "ОКУПАЕМОСТЬ": "report",
     "КОМАНДЫ": "help", "HELP": "help",
     "СТОП": "stop", "STOP": "stop",
@@ -214,6 +216,22 @@ def _bridge_private(msg):
 
 def _bridge_callback(cq):
     """v19.4.6: кнопки старого магазина («Я оплатил», «Подтвердить ✓») — старому боту."""
+    try:    # v19.6.0: покупка и подбор планов прямо в постах канала
+        d = (cq.get("data") or "")
+        if d.startswith("ccat:"):
+            _ccat_cb(cq)
+            return
+        if d.startswith("pbuy:"):
+            _pbuy_cb(cq)
+            return
+        if d.startswith("psim:"):
+            _psim_cb(cq)
+            return
+        if d.startswith("pback:"):
+            _pback_cb(cq)
+            return
+    except Exception:
+        pass
     try:
         import tgbot
     except Exception:
@@ -262,7 +280,7 @@ def _proc_private(msg):
             except Exception:
                 pass
             _pult_send(chat_id,
-                       "🎛 ПУЛЬТ «ГОТОВЫЙ СТАРТ» v19.5.3 готов. Жми кнопку внизу — или пиши слово "
+                       "🎛 ПУЛЬТ «ГОТОВЫЙ СТАРТ» v19.6.0 «ПОРЯДОК» готов. Жми кнопку внизу — или пиши слово "
                        "(ОТЧЁТ, СТАТУС, САЙТ…). Полный формат: "
                        "#relay REPORT, #relay STATE, #relay HELP.")
         return
@@ -385,6 +403,342 @@ def _start_shop_bot():
     _SHOPBOT["tok"] = tok
     th.start()
     return True
+
+
+
+# ---------------- v19.5.4: КАТАЛОГ С КНОПКАМИ ПРЯМО В КАНАЛЕ ----------------
+# Пост-каталог в @poleznye_gaidy: разделы-кнопки, страницы, «Купить» —
+# deep link бот-магазина. Кнопки обслуживает пульт-бот (он и постит),
+# правки поста — на месте, закрепление — автоматом.
+
+_CCAT_PAGE = 6   # планов на страницу раздела
+
+
+def _ccat_api(method, payload):
+    """Bot API от имени пульт-бота (он админ канала) — возвращает ответ JSON."""
+    tok = TOKEN
+    try:
+        d0 = _db()
+        t = d0.get_setting("tg_bot_token") if d0 else None
+        if t:
+            tok = t
+    except Exception:
+        pass
+    r = requests.post(f"https://api.telegram.org/bot{tok}/{method}",
+                      json=payload, timeout=30)
+    return r.json()
+
+
+def _shop_un():
+    """Юзернейм бота выдачи планов. v19.6.0: приоритет — ЖИВОЙ getMe,
+    старый адрес @www5xxx_mk_bot в Telegram мёртв («Удалённый аккаунт»)."""
+    un = ""
+    try:
+        d0 = _db()
+        un = (d0.get_setting("shop_username") or "").strip() if d0 else ""
+    except Exception:
+        un = ""
+    if not un or un == "www5xxx_mk_bot":      # мёртвый адрес из старых настроек
+        try:
+            import urllib.request as _u
+            tok = ""
+            try:
+                d1 = _db()
+                tok = (d1.get_setting("tg_bot_token") or "").strip() if d1 else ""
+            except Exception:
+                tok = ""
+            if tok:
+                j = json.load(_u.urlopen(f"https://api.telegram.org/bot{tok}/getMe",
+                                         timeout=12))
+                live = ((j.get("result") or {}).get("username") or "").strip()
+                if live:
+                    un = live
+                    try:
+                        if d0:
+                            d0.set_setting("shop_username", live)  # самолечение
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+    return un or "www5xxx_mk_75_bot"
+
+
+def _ccat_items(key):
+    """Опубликованные товары раздела key (или все, если key='all')."""
+    d0 = _db()
+    if not d0:
+        return []
+    pubs = d0.products(status="published") or []
+    if key == "all":
+        return sorted(pubs, key=lambda x: x.get("id") or 0)
+    try:
+        import shop_ai
+        cls = shop_ai._classify_cat
+    except Exception:
+        def cls(_t):
+            return "other"
+    return sorted((p for p in pubs if cls(str(p.get("title") or "")) == key),
+                  key=lambda x: x.get("id") or 0)
+
+
+def _ccat_menu_view():
+    """Меню разделов канального каталога: текст + клавиатура."""
+    try:
+        import shop_ai
+        meta = list(shop_ai.CAT_META)
+    except Exception:
+        meta = []
+    total = len(_ccat_items("all"))
+    un = _shop_un()
+    lines = ["🛍 <b>КАТАЛОГ «ГОТОВЫЙ СТАРТ»</b>",
+             f"📦 Готовых бизнес-планов: <b>{total}</b> — выбери раздел:",
+             "",
+             "👇 Жми на раздел — планы откроются кнопками прямо здесь.",
+             "Оплата — СБП/картой ПРЯМО В КАНАЛЕ (кнопка «🛒 Купить» под планом), "
+             "файл придёт по кнопке «📁 Получить файл»."]
+    rows = []
+    for key, head in meta:
+        n = len(_ccat_items(key))
+        if n:
+            rows.append([{"text": f"{head} · {n}", "callback_data": f"ccat:{key}:0"}])
+    n_other = len(_ccat_items("other"))   # v19.6.0: планы вне 4 разделов — отдельная папка
+    if n_other:
+        rows.append([{"text": f"📚 РАЗНОЕ · {n_other}", "callback_data": "ccat:other:0"}])
+    rows.append([{"text": "📁 Получить купленный план (бот выдачи)",
+                  "url": f"https://t.me/{un}"}])
+    return "\n".join(lines), {"inline_keyboard": rows}
+
+
+def _ccat_page_view(key, page):
+    """Страница раздела: планы кнопками «Купить» + пагинация."""
+    items = _ccat_items(key)
+    pages = max(1, (len(items) + _CCAT_PAGE - 1) // _CCAT_PAGE)
+    page = max(0, min(page, pages - 1))
+    part = items[page * _CCAT_PAGE:(page + 1) * _CCAT_PAGE]
+    head = "ПЛАНЫ РАЗДЕЛА"
+    try:
+        import shop_ai
+        head = dict(shop_ai.CAT_NAMES).get(key, head)
+    except Exception:
+        pass
+    un = _shop_un()
+    lines = [f"<b>{head}</b>",
+             f"📦 Планов в разделе: <b>{len(items)}</b>"
+             + (f" · страница {page + 1}/{pages}" if pages > 1 else ""),
+             "Нажми на план — бот выдачи откроется с этим планом 👇", ""]
+    rows = []
+    for p in part:
+        t = str(p.get("title") or "")[:38]
+        price = float(p.get("price_rub") or 0)
+        rows.append([{"text": f"{price:.0f} ₽ · {t}",
+                      "url": f"https://t.me/{un}?start=buy_{p['id']}"}])
+    nav = []
+    if page > 0:
+        nav.append({"text": "◀️", "callback_data": f"ccat:{key}:{page - 1}"})
+    nav.append({"text": f"📄 {page + 1}/{pages}", "callback_data": "noop"})
+    if page < pages - 1:
+        nav.append({"text": "▶️", "callback_data": f"ccat:{key}:{page + 1}"})
+    if len(nav) > 1:
+        rows.append(nav)
+    rows.append([{"text": "⬅️ Все разделы", "callback_data": "ccat:menu:0"}])
+    return "\n".join(lines), {"inline_keyboard": rows}
+
+
+def _ccat_cb(cq):
+    """Кнопки канального каталога: правим пост канала на месте."""
+    cqid = cq.get("id", "")
+    msg = cq.get("message") or {}
+    mid = msg.get("message_id")
+    data = (cq.get("data") or "").split(":")
+    if mid:
+        try:
+            if len(data) > 1 and data[1] == "menu":
+                text, kb = _ccat_menu_view()
+            else:
+                key = data[1] if len(data) > 1 else "all"
+                page = int(data[2]) if (len(data) > 2 and data[2].lstrip("-").isdigit()) else 0
+                text, kb = _ccat_page_view(key, page)
+            _ccat_api("editMessageText", {
+                "chat_id": CHANNEL, "message_id": mid, "text": text[:4000],
+                "parse_mode": "HTML", "reply_markup": kb,
+                "disable_web_page_preview": True})
+        except Exception:
+            pass
+    try:
+        _ccat_api("answerCallbackQuery", {"callback_query_id": cqid})
+    except Exception:
+        pass
+
+
+def _p_of_cq(cq):
+    """Товар по callback «pbuy:/psim:/pback:<id>» (или None, если архив/нет)."""
+    try:
+        pid = int((cq.get("data") or "").split(":", 1)[1])
+    except Exception:
+        return None
+    try:
+        import db
+        p = db.product_by_id(pid)
+        if p and (p.get("status") == "published" or p.get("tg_message_id")):
+            return p
+    except Exception:
+        pass
+    return None
+
+
+def _pbuy_cb(cq):
+    """v19.6.0: «Купить» в посте канала — реквизиты POPUP-ом ПРЯМО В КАНАЛЕ,
+    покупатель не уходит на страницу бота (бот — только выдача файла)."""
+    cqid = cq.get("id", "")
+    p = _p_of_cq(cq)
+    if not p:
+        try:
+            _ccat_api("answerCallbackQuery", {
+                "callback_query_id": cqid,
+                "text": "Этот план обновляется — загляните в закреплённый каталог канала.",
+                "show_alert": True})
+        except Exception:
+            pass
+        return
+    try:
+        import publisher
+        txt = publisher.pay_alert_text(p)
+    except Exception:
+        txt = f"Оплата: СБП/карта (реквизиты в посте), коммент. GS{p.get('id')}."
+    try:
+        _ccat_api("answerCallbackQuery", {
+            "callback_query_id": cqid, "text": txt[:200], "show_alert": True})
+    except Exception:
+        pass
+
+
+def _psim_cb(cq):
+    """v19.6.0: «Похожие планы» — пост перестраивается в подборку того же
+    раздела (кнопки-планы ведут на выдачу файла), «К плану» возвращает товар."""
+    cqid = cq.get("id", "")
+    msg = cq.get("message") or {}
+    mid = msg.get("message_id")
+    p = _p_of_cq(cq)
+    try:
+        _ccat_api("answerCallbackQuery", {"callback_query_id": cqid})
+    except Exception:
+        pass
+    if not p or not mid:
+        return
+    key = None
+    try:
+        import shop_ai
+        key = shop_ai._classify_cat(str(p.get("title") or ""))
+        items = [x for x in _ccat_items(key) if x.get("id") != p.get("id")]
+    except Exception:
+        items = []
+    if not items:
+        try:
+            _ccat_api("answerCallbackQuery", {
+                "callback_query_id": cqid,
+                "text": "Подбираем похожие планы — загляните в каталог канала.",
+                "show_alert": True})
+        except Exception:
+            pass
+        return
+    un = _shop_un()
+    rows = []
+    for x in items[:6]:
+        t = str(x.get("title") or "")[:38]
+        price = float(x.get("price_rub") or 0)
+        rows.append([{"text": f"{price:.0f} ₽ · {t}",
+                      "url": f"https://t.me/{un}?start=buy_{x['id']}"}])
+    rows.append([{"text": "⬅️ К плану №%s" % p.get("id"),
+                  "callback_data": f"pback:{p['id']}"}])
+    head = "ПОХОЖИЕ ПЛАНЫ"
+    try:
+        import shop_ai
+        head = dict(shop_ai.CAT_NAMES).get(key, head)
+    except Exception:
+        pass
+    text = (f"<b>{head}</b>\nПохожие на «{str(p.get('title') or '')[:60]}»:\n\n"
+            "Нажми на план — бот выдачи откроется сразу с этим планом 👇")
+    try:
+        _ccat_api("editMessageText", {
+            "chat_id": CHANNEL, "message_id": mid, "text": text[:4000],
+            "parse_mode": "HTML", "reply_markup": {"inline_keyboard": rows},
+            "disable_web_page_preview": True})
+    except Exception:
+        pass
+
+
+def _pback_cb(cq):
+    """v19.6.0: «К плану» — возвращаем посту товарный вид после «Похожих планов»."""
+    cqid = cq.get("id", "")
+    msg = cq.get("message") or {}
+    mid = msg.get("message_id")
+    p = _p_of_cq(cq)
+    try:
+        _ccat_api("answerCallbackQuery", {"callback_query_id": cqid})
+    except Exception:
+        pass
+    if not p or not mid:
+        return
+    try:
+        import publisher
+        text = publisher.build_post_text(p)
+        kb = publisher.post_kb(p)
+        _ccat_api("editMessageText", {
+            "chat_id": CHANNEL, "message_id": mid, "text": text[:4000],
+            "parse_mode": "HTML", "reply_markup": kb,
+            "disable_web_page_preview": True})
+    except Exception:
+        pass
+
+
+def _catpost_update():
+    """Пост-каталог в канале: есть — обновляем, нет — публикуем и закрепляем."""
+    text, kb = _ccat_menu_view()
+    mid = 0
+    try:
+        d0 = _db()
+        mid = int(d0.get_setting("catpost_msg_id") or 0) if d0 else 0
+    except Exception:
+        mid = 0
+    if mid:
+        try:
+            j = _ccat_api("editMessageText", {
+                "chat_id": CHANNEL, "message_id": mid, "text": text[:4000],
+                "parse_mode": "HTML", "reply_markup": kb,
+                "disable_web_page_preview": True})
+            if j.get("ok") or "not modified" in str(j.get("description", "")).lower():
+                return True
+        except Exception:
+            pass
+    try:
+        j = _ccat_api("sendMessage", {
+            "chat_id": CHANNEL, "text": text[:4000], "parse_mode": "HTML",
+            "reply_markup": kb, "disable_web_page_preview": True})
+        if j.get("ok"):
+            mid2 = (j.get("result") or {}).get("message_id")
+            if mid2:
+                try:
+                    d0 = _db()
+                    if d0:
+                        d0.set_setting("catpost_msg_id", str(mid2))
+                except Exception:
+                    pass
+                try:
+                    _ccat_api("pinChatMessage", {"chat_id": CHANNEL,
+                                                 "message_id": mid2})
+                except Exception:
+                    pass
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _cmd_catpost():
+    ok = _catpost_update()
+    _send("#relay> 📣 КАНАЛ: каталог с кнопками " +
+          ("обновлён и закреплён в @poleznye_gaidy ✅"
+           if ok else "не прошёл — проверь права бота в канале (посты + закреп)."))
 
 
 def _cmd_shopbot(rest):
@@ -1051,6 +1405,9 @@ def _handle(text):
         _send("#relay> ⏹ VKRUN: остановка после текущего поста…")
     elif cmd == "vkstatus":
         threading.Thread(target=_bg, args=(_cmd_vkstatus,),
+                         daemon=True).start()
+    elif cmd == "catalog":
+        threading.Thread(target=_bg, args=(_cmd_catpost,),
                          daemon=True).start()
     elif cmd == "vitrina":
         if shop_ai:
@@ -1924,7 +2281,7 @@ def _map_fields(section, h, p):
                 "homepage", "sait", "user_site", "ssite"):
         setf(key, site_val)
     for key in ("phone", "aphone", "tel"):
-        setf(key, "+7 953 ***-**-05")
+        setf(key, "+79535885105")
     setf("other1", "Красноярск")
     setf("other2", buy)
     setf("other3", shop)
@@ -2004,7 +2361,7 @@ def _smart_fill(h, nm, label, p):
     if any(w in ll for w in ("город",)):
         return "Красноярск"
     if any(w in ll for w in ("телефон", "тел")):
-        return "+7 953 ***-**-05"
+        return "+79535885105"
     if any(w in ll for w in ("почт", "mail")):
         return "x99999@ya.ru"
     if any(w in ll for w in ("сайт", "ссылк", "url")):
@@ -3244,7 +3601,7 @@ def _vk_page_pin(rep):
             "2️⃣ Выбираете план и оплачиваете (карта / СБП)\n"
             "3️⃣ PDF приходит сразу в чат\n\n"
             "🌐 Каталог: %s\n📢 Новинки: %s\n"
-            "☎️ +7 953 ***-**-05 • x99999@ya.ru • Константин\n\n"
+            "☎️ +79535885105 • x99999@ya.ru • Константин\n\n"
             "#бизнесплан #какзаработать #готовыйстарт #допдоход") % (
             n, _VKP_BOT, _VKP_SITE, _VKP_TG)
         att = ""
@@ -3298,7 +3655,7 @@ def _vk_page_market(rep):
                                ).strip()[:600]
                 buy = p.get("buy_link") or (_VKP_BOT + "?start=buy_%d" % num)
                 desc = ("🛒 Купить мгновенно (карта/СБП, файл сразу после "
-                        "оплаты): %s\n🌐 Все планы: %s\n☎️ +7 953 ***-**-05 • "
+                        "оплаты): %s\n🌐 Все планы: %s\n☎️ +79535885105 • "
                         "x99999@ya.ru\n\n%s\n%s" % (
                             buy, _VKP_SITE, brief,
                             VK_TAGS_MAP.get(num, "")))
@@ -3955,6 +4312,11 @@ def _make_batch(n, auto=False):
                              daemon=True).start()
         except Exception:
             pass
+    try:    # v19.5.4: канальный каталог с кнопками обновляется сам
+        threading.Thread(target=_bg, args=(_catpost_update,),
+                         daemon=True).start()
+    except Exception:
+        pass
 
 
 def _pdf_selfheal():
@@ -4709,7 +5071,7 @@ DEFAULT_CFG = {
     "auto_vk_h": 12,        # v19.1: период VK-работника (стена club243065024)
     "auto_vk_n": 2,         # v19.1: сколько новинок за цикл VK-работника
     "email_base": "troika.shop.ads@gmail.com",  # ящик админа: +метки падают в один инбокс
-    "ad_phone": "+7 953 ***-**-05",  # v14: телефон по умолчанию (doski.ru требует E-mail ИЛИ телефон); #relay PHONE меняет
+    "ad_phone": "+79535885105",  # v14: телефон по умолчанию (doski.ru требует E-mail ИЛИ телефон); #relay PHONE меняет
     "ad_name": "Константин",
     "city": "Красноярск",
     # v19: паузы между площадками и видимая контактная строка в объявлениях
@@ -6655,6 +7017,25 @@ def start():
     return t
 
 
+def _sim_interval_h():
+    """v19.6.0: период циклов САМОСОВЕРШЕНСТВА (настройка, часы; по умолчанию 3)."""
+    try:
+        d0 = _db()
+        return max(float(d0.num("selfimprove_interval_h", 3)) if d0 else 3.0, 1.0)
+    except Exception:
+        return 3.0
+
+
+def _selfimprove_cycle():
+    """v19.6.0: цикл РЕКУРСИВНОГО САМОСОВЕРШЕНСТВА — нейросети (GLM + Gemini)
+    читают телеметрию работников и правят параметры проекта из белого списка."""
+    try:
+        import selfimprove
+        selfimprove.run_once(send_fn=_send)
+    except Exception as e:  # noqa: BLE001 — воркер не должен валить автопилот
+        _send("#relay> 🧠 САМОСОВЕРШЕНСТВО: ошибка цикла — " + str(e)[:160])
+
+
 def _loop_guard():
     """v19.4.7: опрос невозможно убить — падение пишем в loop_log и продолжаем."""
     while True:
@@ -6708,6 +7089,12 @@ def _loop_body():
                     if now - _auto.get("pdfheal", 0.0) >= 6 * 3600:
                         _auto["pdfheal"] = now
                         threading.Thread(target=_bg, args=(_pdf_selfheal,), daemon=True).start()
+                    # v19.6.0: САМОСОВЕРШЕНСТВО — нейросети улучшают работников
+                    # и проект (правки только из белого списка параметров)
+                    if now - _auto.get("selfimp", 0.0) >= _sim_interval_h() * 3600:
+                        _auto["selfimp"] = now
+                        threading.Thread(target=_bg, args=(_selfimprove_cycle,),
+                                         daemon=True).start()
                 # v19: суточный отчёт админу после 20:05, раз в сутки
                 if time.strftime("%H:%M") >= "20:05" \
                         and _auto["day"] != time.strftime("%d.%m.%Y"):
